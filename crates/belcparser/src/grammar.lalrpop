@@ -9,9 +9,10 @@ Ident: String = {
 
 Expr: Expr = {
     #[precedence(level="0")]
-    r"\d+(?:\.\d+)?" =>? <>.parse::<f64>().map(Expr::Num).map_err(|_| ParseError::User {
-        error: "Number too large."
-    }),
+    r"\d+(?:\.\d+)?" =>? match <>.parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(Expr::Num(value)),
+        _ => Err(ParseError::User { error: "Number too large." }),
+    },
     "true" => Expr::Bool(true),
     "false" => Expr::Bool(false),
     Ident => Expr::Var(<>),

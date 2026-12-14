@@ -2,7 +2,7 @@ pub mod ast;
 
 lalrpop_util::lalrpop_mod!(
     #[rustfmt::skip]
-    grammar
+    pub grammar
 );
 
 #[test]
