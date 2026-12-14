@@ -1,0 +1,16 @@
+[package]
+name = "belcparser"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lalrpop-util = "0.23.2"
+
+[build-dependencies]
+lalrpop = "0.23.2"
+
+[lints]
+workspace = true
