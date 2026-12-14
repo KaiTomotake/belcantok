@@ -63,8 +63,8 @@ pub enum Expr {
     },
     Assign {
         target: String,
-        value: Box<Expr>
-    }
+        value: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
