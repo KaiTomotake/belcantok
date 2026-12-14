@@ -7,6 +7,8 @@ Ident: String = {
     r"[a-zA-Z_][a-zA-Z0-9_]*" => <>.to_string()
 }
 
+ParenthesizedExpr: Expr = "(" <Expr> ")";
+
 Expr: Expr = {
     #[precedence(level="0")]
     r"\d+(?:\.\d+)?" =>? match <>.parse::<f64>() {
@@ -16,7 +18,7 @@ Expr: Expr = {
     "true" => Expr::Bool(true),
     "false" => Expr::Bool(false),
     Ident => Expr::Var(<>),
-    "(" <Expr> ")" => <>,
+    ParenthesizedExpr => <>,
 
     #[precedence(level="1")] #[assoc(side="right")]
     "+" <Expr> => Expr::Unary {op: UnaryOp::Plus, operand: Box::new(<>)},
