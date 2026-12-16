@@ -7,7 +7,13 @@ lalrpop_util::lalrpop_mod!(
 
 use lalrpop_util::ParseError;
 
-pub type Error = ParseError<usize, String, &'static str>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserError {
+    pub message: &'static str,
+    pub span: ast::Span,
+}
+
+pub type Error = ParseError<usize, String, UserError>;
 
 pub fn parse(src: &str) -> Result<ast::Program, Error> {
     let src = strip_block_comments(src)?;
@@ -26,11 +32,18 @@ fn strip_block_comments(src: &str) -> Result<String, Error> {
                 i += 1;
             }
         } else if bytes[i..].starts_with(b"/*") {
+            let start = i;
             let mut depth = 0;
             loop {
                 if i >= bytes.len() {
                     return Err(ParseError::User {
-                        error: "Unterminated block comment.",
+                        error: UserError {
+                            message: "Unterminated block comment.",
+                            span: ast::Span {
+                                start,
+                                end: bytes.len(),
+                            },
+                        },
                     });
                 }
                 let len = if bytes[i..].starts_with(b"/*") {
@@ -57,4 +70,21 @@ fn strip_block_comments(src: &str) -> Result<String, Error> {
         }
     }
     Ok(String::from_utf8(out).expect("valid UTF-8"))
+}
+
+fn parse_int<T>(
+    s: &str,
+    radix: u32,
+    start: usize,
+    end: usize,
+) -> Result<ast::Expr, ParseError<usize, T, UserError>> {
+    match u64::from_str_radix(&s.replace('_', ""), radix) {
+        Ok(value) => Ok(ast::Spanned::new(ast::ExprKind::Int(value), start, end)),
+        Err(_) => Err(ParseError::User {
+            error: UserError {
+                message: "Number too large.",
+                span: ast::Span { start, end },
+            },
+        }),
+    }
 }

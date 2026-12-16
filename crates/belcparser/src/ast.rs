@@ -1,9 +1,27 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Type {
-    Int,   // int
-    Float, // float
-    Bool,  // bool
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spanned<T> {
+    pub node: T,
+    pub span: Span,
+}
+
+impl<T> Spanned<T> {
+    pub fn new(node: T, start: usize, end: usize) -> Self {
+        Self {
+            node,
+            span: Span { start, end },
+        }
+    }
+}
+
+pub type Ident = Spanned<String>;
+
+pub type Type = Spanned<String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnaryOp {
@@ -38,7 +56,7 @@ pub enum CompoundAssignOp {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
+pub enum ExprKind {
     Int(u64),
     Float(f64),
     Bool(bool),
@@ -55,28 +73,32 @@ pub enum Expr {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Stmt {
+pub enum StmtKind {
     Let {
-        target: String,
+        target: Ident,
         ty: Option<Type>,
         value: Expr,
     },
     Const {
-        target: String,
+        target: Ident,
         ty: Option<Type>,
         value: Expr,
     },
     Assign {
-        target: String,
+        target: Ident,
         value: Expr,
     },
     CompoundAssign {
         op: CompoundAssignOp,
-        target: String,
+        target: Ident,
         value: Expr,
     },
     Print(Expr),
     Expr(Expr),
 }
+
+pub type Expr = Spanned<ExprKind>;
+
+pub type Stmt = Spanned<StmtKind>;
 
 pub type Program = Vec<Stmt>;
