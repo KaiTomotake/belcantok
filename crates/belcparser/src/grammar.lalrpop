@@ -6,13 +6,12 @@ grammar;
 match {
     r"\s*" => { },
     r"//[^\n\r]*[\n\r]*" => { },
-    r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/" => { },
 } else {
     _
 }
 
 Ident: String = {
-    r"[a-zA-Z_][a-zA-Z0-9_]*" => <>.to_string()
+    r"[a-zA-Z][a-zA-Z0-9_]*|_[a-zA-Z0-9_]+" => <>.to_string()
 }
 
 Type: Type = {
@@ -82,8 +81,8 @@ Expr: Expr = {
 };
 
 Stmt: Stmt = {
-    "let" <Ident> ":" <Type> "=" <Expr> ";" => Stmt::Let {target: <>, ty: <>, value: <>},
-    "const" <Ident> ":" <Type> "=" <Expr> ";" => Stmt::Const {target: <>, ty: <>, value: <>},
+    "let" <Ident> <(":" <Type>)?> "=" <Expr> ";" => Stmt::Let {target: <>, ty: <>, value: <>},
+    "const" <Ident> <(":" <Type>)?> "=" <Expr> ";" => Stmt::Const {target: <>, ty: <>, value: <>},
     <Ident> "=" <Expr> ";" => Stmt::Assign {target: <>, value: <>},
     <Ident> "+=" <Expr> ";" => Stmt::CompoundAssign {op: CompoundAssignOp::Add, target: <>, value: <>},
     <Ident> "-=" <Expr> ";" => Stmt::CompoundAssign {op: CompoundAssignOp::Sub, target: <>, value: <>},

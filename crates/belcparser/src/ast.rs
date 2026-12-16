@@ -58,12 +58,12 @@ pub enum Expr {
 pub enum Stmt {
     Let {
         target: String,
-        ty: Type,
+        ty: Option<Type>,
         value: Expr,
     },
     Const {
         target: String,
-        ty: Type,
+        ty: Option<Type>,
         value: Expr,
     },
     Assign {
