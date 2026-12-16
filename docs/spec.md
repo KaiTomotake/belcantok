@@ -12,6 +12,8 @@ An identifier is a string that matches `[a-zA-Z_][a-zA-Z0-9_]*` and is not a key
 
 Rust keywords (`fn`, `mut`, `if`, etc.) are not reserved and can be used as identifiers. Keywords are added only when a new feature needs them.
 
+Lua keywords (`end`, `local`, `nil`, etc.) can also be used as identifiers unless they are Belcantok keywords. In the generated Lua, such identifiers are renamed so that they do not collide with Lua keywords, other user-defined names, or names used internally by the generated code.
+
 However, `_` alone is not an identifier. It is reserved for future use, such as a wildcard. Identifiers may contain ASCII characters only.
 
 Numeric literals have the same forms as in Rust.
@@ -83,6 +85,8 @@ Operators higher in the table bind more tightly.
 | 6 | `\|\|` | Left |
 
 Comparison operators cannot be chained; `a < b < c` is a compile error.
+
+Expressions can be grouped with parentheses `( )`. A parenthesized expression is treated as a single operand regardless of precedence, so `(1 + 2) * 3` is `9`. A parenthesized comparison is not a chain, so `(a < b) == c` is allowed.
 
 | Operator | Operand types | Result type | Meaning |
 | --- | --- | --- | --- |
