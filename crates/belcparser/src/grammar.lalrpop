@@ -1,88 +1,87 @@
 use lalrpop_util::ParseError;
 use crate::ast::*;
+use crate::UserError;
 
 grammar;
 
-Ident: String = {
-    r"[a-zA-Z_][a-zA-Z0-9_]*" => <>.to_string()
+extern {
+    type Error = UserError;
 }
 
-ParenthesizedExpr: Expr = "(" <Expr> ")";
+match {
+    r"\s*" => { },
+    r"//[^\n\r]*[\n\r]*" => { },
+} else {
+    _
+}
+
+Ident: Ident = {
+    <l:@L> <s:r"[a-zA-Z][a-zA-Z0-9_]*|_[a-zA-Z0-9_]+"> <r:@R> => Spanned::new(s.to_string(), l, r)
+}
+
+Type: Type = Ident;
+
+Spanned<T>: Spanned<T> = <l:@L> <node:T> <r:@R> => Spanned::new(node, l, r);
+
+ParenthesizedExpr: Expr = <l:@L> "(" <e:Expr> ")" <r:@R> => Spanned::new(e.node, l, r);
 
 Expr: Expr = {
     #[precedence(level="0")]
-    r"\d+(?:\.\d+)?" =>? match <>.parse::<f64>() {
-        Ok(value) if value.is_finite() => Ok(Expr::Num(value)),
-        _ => Err(ParseError::User { error: "Number too large." }),
+    <l:@L> <s:r"[0-9][0-9_]*"> <r:@R> =>? crate::parse_int(s, 10, l, r),
+    <l:@L> <s:r"0x[0-9a-fA-F_]*[0-9a-fA-F][0-9a-fA-F_]*"> <r:@R> =>? crate::parse_int(&s[2..], 16, l, r),
+    <l:@L> <s:r"0o[0-7_]*[0-7][0-7_]*"> <r:@R> =>? crate::parse_int(&s[2..], 8, l, r),
+    <l:@L> <s:r"0b[01_]*[01][01_]*"> <r:@R> =>? crate::parse_int(&s[2..], 2, l, r),
+    <l:@L> <s:r"[0-9][0-9_]*(?:\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]*[0-9][0-9_]*)?|[eE][+-]?[0-9_]*[0-9][0-9_]*)"> <r:@R> =>? match s.replace('_', "").parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(Spanned::new(ExprKind::Float(value), l, r)),
+        _ => Err(ParseError::User { error: UserError { message: "Number too large.", span: Span { start: l, end: r } } }),
     },
-    "true" => Expr::Bool(true),
-    "false" => Expr::Bool(false),
-    Ident => Expr::Var(<>),
+    <l:@L> "true" <r:@R> => Spanned::new(ExprKind::Bool(true), l, r),
+    <l:@L> "false" <r:@R> => Spanned::new(ExprKind::Bool(false), l, r),
+    <i:Ident> => Spanned { node: ExprKind::Var(i.node), span: i.span },
     ParenthesizedExpr => <>,
 
     #[precedence(level="1")] #[assoc(side="right")]
-    "+" <Expr> => Expr::Unary {op: UnaryOp::Plus, operand: Box::new(<>)},
-    "-" <Expr> => Expr::Unary {op: UnaryOp::Neg, operand: Box::new(<>)},
-    "~" <Expr> => Expr::Unary {op: UnaryOp::BitNot, operand: Box::new(<>)},
-    "!" <Expr> => Expr::Unary {op: UnaryOp::Not, operand: Box::new(<>)},
+    <l:@L> "-" <e:Expr> <r:@R> => Spanned::new(ExprKind::Unary {op: UnaryOp::Neg, operand: Box::new(e)}, l, r),
+    <l:@L> "!" <e:Expr> <r:@R> => Spanned::new(ExprKind::Unary {op: UnaryOp::Not, operand: Box::new(e)}, l, r),
 
     #[precedence(level="2")] #[assoc(side="left")]
-    <Expr> "*" <Expr> => Expr::Binary {op: BinaryOp::Mul, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> "/" <Expr> => Expr::Binary {op: BinaryOp::Div, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> "%" <Expr> => Expr::Binary {op: BinaryOp::Rem, lhs: Box::new(<>), rhs: Box::new(<>)},
+    <l:@L> <lhs:Expr> "*" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Mul, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> "/" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Div, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> "%" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Rem, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
 
     #[precedence(level="3")] #[assoc(side="left")]
-    <Expr> "+" <Expr> => Expr::Binary {op: BinaryOp::Add, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> "-" <Expr> => Expr::Binary {op: BinaryOp::Sub, lhs: Box::new(<>), rhs: Box::new(<>)},
+    <l:@L> <lhs:Expr> "+" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Add, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> "-" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Sub, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
 
-    #[precedence(level="4")] #[assoc(side="left")]
-    <Expr> "<<" <Expr> => Expr::Binary {op: BinaryOp::Shl, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> ">>" <Expr> => Expr::Binary {op: BinaryOp::Shr, lhs: Box::new(<>), rhs: Box::new(<>)},
+    #[precedence(level="4")] #[assoc(side="none")]
+    <l:@L> <lhs:Expr> "==" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Eq, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> "!=" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Ne, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> "<" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Lt, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> ">" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Gt, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> "<=" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Le, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
+    <l:@L> <lhs:Expr> ">=" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Ge, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
 
     #[precedence(level="5")] #[assoc(side="left")]
-    <Expr> "<" <Expr> => Expr::Binary {op: BinaryOp::Lt, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> ">" <Expr> => Expr::Binary {op: BinaryOp::Gt, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> "<=" <Expr> => Expr::Binary {op: BinaryOp::Le, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> ">=" <Expr> => Expr::Binary {op: BinaryOp::Ge, lhs: Box::new(<>), rhs: Box::new(<>)},
+    <l:@L> <lhs:Expr> "&&" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::And, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
 
     #[precedence(level="6")] #[assoc(side="left")]
-    <Expr> "==" <Expr> => Expr::Binary {op: BinaryOp::Eq, lhs: Box::new(<>), rhs: Box::new(<>)},
-    <Expr> "!=" <Expr> => Expr::Binary {op: BinaryOp::Ne, lhs: Box::new(<>), rhs: Box::new(<>)},
-
-    #[precedence(level="7")] #[assoc(side="left")]
-    <Expr> "&" <Expr> => Expr::Binary {op: BinaryOp::BitAnd, lhs: Box::new(<>), rhs: Box::new(<>)},
-    
-    #[precedence(level="8")] #[assoc(side="left")]
-    <Expr> "^" <Expr> => Expr::Binary {op: BinaryOp::BitXor, lhs: Box::new(<>), rhs: Box::new(<>)},
-
-    #[precedence(level="9")] #[assoc(side="left")]
-    <Expr> "|" <Expr> => Expr::Binary {op: BinaryOp::BitOr, lhs: Box::new(<>), rhs: Box::new(<>)},
-
-    #[precedence(level="10")] #[assoc(side="left")]
-    <Expr> "&&" <Expr> => Expr::Binary {op: BinaryOp::And, lhs: Box::new(<>), rhs: Box::new(<>)},
-
-    #[precedence(level="11")] #[assoc(side="left")]
-    <Expr> "||" <Expr> => Expr::Binary {op: BinaryOp::Or, lhs: Box::new(<>), rhs: Box::new(<>)},
-
-    #[precedence(level="12")] #[assoc(side="right")]
-    <Ident> "=" <Expr> => Expr::Assign {target: <>, value: Box::new(<>)},
-    <Ident> "+=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::Add, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "-=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::Sub, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "*=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::Mul, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "/=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::Div, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "%=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::Rem, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "&=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::BitAnd, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "|=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::BitOr, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "^=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::BitXor, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> "<<=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::Shl, target: <>.to_string(), value: Box::new(<>)},
-    <Ident> ">>=" <Expr> => Expr::CompoundAssign {op: CompoundAssignOp::Shr, target: <>.to_string(), value: Box::new(<>)},
+    <l:@L> <lhs:Expr> "||" <rhs:Expr> <r:@R> => Spanned::new(ExprKind::Binary {op: BinaryOp::Or, lhs: Box::new(lhs), rhs: Box::new(rhs)}, l, r),
 };
 
-Stmt: Stmt = {
-    "let" <Ident> "=" <Expr> ";" => Stmt::Assign {target: <>, value: <>},
-    "print" <Expr> ";" => Stmt::Print(<>),
-    <Expr> ";" => Stmt::Expr(<>)
+StmtKind: StmtKind = {
+    "let" <Ident> <(":" <Type>)?> "=" <Expr> ";" => StmtKind::Let {target: <>, ty: <>, value: <>},
+    "const" <Ident> <(":" <Type>)?> "=" <Expr> ";" => StmtKind::Const {target: <>, ty: <>, value: <>},
+    <Ident> "=" <Expr> ";" => StmtKind::Assign {target: <>, value: <>},
+    <Ident> "+=" <Expr> ";" => StmtKind::CompoundAssign {op: CompoundAssignOp::Add, target: <>, value: <>},
+    <Ident> "-=" <Expr> ";" => StmtKind::CompoundAssign {op: CompoundAssignOp::Sub, target: <>, value: <>},
+    <Ident> "*=" <Expr> ";" => StmtKind::CompoundAssign {op: CompoundAssignOp::Mul, target: <>, value: <>},
+    <Ident> "/=" <Expr> ";" => StmtKind::CompoundAssign {op: CompoundAssignOp::Div, target: <>, value: <>},
+    <Ident> "%=" <Expr> ";" => StmtKind::CompoundAssign {op: CompoundAssignOp::Rem, target: <>, value: <>},
+    "print" <Expr> ";" => StmtKind::Print(<>),
+    <Expr> ";" => StmtKind::Expr(<>)
 };
+
+Stmt: Stmt = Spanned<StmtKind>;
 
 pub Program: Vec<Stmt> = {
     <Stmt*> => <>
