@@ -1,8 +1,8 @@
 //! Command-line argument parsing.
 
-use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+use std::{env, ffi::OsString, path::PathBuf, process::ExitCode};
 
-use belc_diag::{Diagnostic, Translator, render};
+use belc_diag::{Diagnostic, Lang, Translator, render};
 use clap::{
     Arg,
     ArgAction,
@@ -15,6 +15,10 @@ use crate::build::{BuildOptions, Emit, OptLevel};
 
 /// The exit code for an invalid command line.
 pub const USAGE_ERROR: u8 = 2;
+
+/// The environment variable selecting the language of the errors compiled
+/// programs report while they run.
+const RUNTIME_LANG_VARIABLE: &str = "BELC_RUNTIME_LANG";
 
 /// The position in the help of the options shared by all commands, chosen so
 /// that they are listed after the options of each command.
@@ -48,6 +52,19 @@ pub fn parse(args: Vec<OsString>, translator: &Translator) -> Result<BuildOption
     };
     let (_, build) = matches.subcommand().expect("a subcommand is required");
 
+    // An unknown language is an error in the option, and ignored in the
+    // environment variable.
+    let runtime_lang = match build.get_one::<String>("runtime-lang") {
+        Some(value) => value.parse::<Lang>().map_err(|_| {
+            let diagnostic = Diagnostic::error("cli-unknown-lang").with_arg("lang", value);
+            eprint!("{}", render(&diagnostic, None, translator));
+            ExitCode::from(USAGE_ERROR)
+        })?,
+        None => env::var(RUNTIME_LANG_VARIABLE)
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(Lang::En),
+    };
     let level = if build.get_flag("release") {
         OptLevel::RELEASE
     } else {
@@ -70,6 +87,7 @@ pub fn parse(args: Vec<OsString>, translator: &Translator) -> Result<BuildOption
             .get_one::<PathBuf>("clang")
             .expect("`clang` has a default")
             .clone(),
+        runtime_lang,
     })
 }
 
@@ -146,6 +164,13 @@ fn command(translator: &Translator) -> Command {
                 .hide_default_value(true)
                 .value_name(text("cli-value-path"))
                 .help(text("cli-opt-clang"))
+                .help_heading(options.clone()),
+        )
+        .arg(
+            Arg::new("runtime-lang")
+                .long("runtime-lang")
+                .value_name(text("cli-value-lang"))
+                .help(text("cli-opt-runtime-lang"))
                 .help_heading(options.clone()),
         );
 

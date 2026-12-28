@@ -9,14 +9,15 @@ use std::{
     str::FromStr,
 };
 
-use belc_diag::{Diagnostic, SourceFile, Translator, render};
+use belc_codegen::RuntimeMessages;
+use belc_diag::{Diagnostic, Lang, SourceFile, Translator, render};
 
 /// The extension of Belcantok source files.
 const SOURCE_EXTENSION: &str = "belc";
 
 /// The directory, relative to the current directory, that receives the
 /// output of builds.
-const TARGET_DIR: &str = "target";
+const OUTPUT_DIR: &str = "build";
 
 /// What a build produces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,12 +79,30 @@ pub struct BuildOptions {
     pub level: OptLevel,
     /// The Clang executable to run.
     pub clang: PathBuf,
+    /// The language of the errors the compiled program reports while it
+    /// runs.
+    pub runtime_lang: Lang,
 }
 
 /// Runs a build, prints the errors it finds and returns the exit code of the
 /// process.
-pub fn run(options: &BuildOptions, translator: &Translator) -> ExitCode {
-    let (diagnostics, source) = match build(options) {
+///
+/// The errors of the build are displayed with `translator`. The errors the
+/// compiled program reports while it runs are taken from
+/// `runtime_translator`.
+pub fn run(
+    options: &BuildOptions,
+    translator: &Translator,
+    runtime_translator: &Translator,
+) -> ExitCode {
+    let text = |id| runtime_translator.translate(id, &[]);
+    let messages = RuntimeMessages {
+        error_label: text("label-error"),
+        overflow: text("runtime-overflow"),
+        division_by_zero: text("runtime-division-by-zero"),
+        conversion: text("runtime-conversion"),
+    };
+    let (diagnostics, source) = match build(options, &messages) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(failure) => failure,
     };
@@ -99,7 +118,7 @@ pub fn run(options: &BuildOptions, translator: &Translator) -> ExitCode {
 /// once it has been read.
 type Failure = (Vec<Diagnostic>, Option<SourceFile>);
 
-fn build(options: &BuildOptions) -> Result<(), Failure> {
+fn build(options: &BuildOptions, messages: &RuntimeMessages) -> Result<(), Failure> {
     let file = &options.file;
     let stem = file
         .file_stem()
@@ -119,22 +138,36 @@ fn build(options: &BuildOptions) -> Result<(), Failure> {
     let source = SourceFile::new(file.display().to_string(), text);
 
     let parsed = belc_parser::parse(&source.text);
+    let checked = belc_sema::check(&parsed.program);
     let mut diagnostics = parsed.diagnostics;
-    diagnostics.extend(belc_sema::check(&parsed.expr));
-    if !diagnostics.is_empty() {
-        // Each stage reports its errors separately. Show them in the order
-        // of the source text.
-        diagnostics.sort_by_key(|diagnostic| diagnostic.span.map(|span| span.start));
-        return Err((diagnostics, Some(source)));
-    }
-    let code = belc_codegen::generate(&parsed.expr);
+    diagnostics.extend(checked.diagnostics);
+    let program = match checked.program {
+        Some(program) if diagnostics.is_empty() => program,
+        _ => {
+            // Each stage reports its errors separately. Show them in the
+            // order of the source text.
+            diagnostics.sort_by_key(|diagnostic| diagnostic.span.map(|span| span.start));
+            return Err((diagnostics, Some(source)));
+        }
+    };
+    // Debug builds check for errors while the program runs, release builds
+    // do not.
+    let code = belc_codegen::generate(
+        &program,
+        &belc_codegen::Options {
+            checks: !options.level.is_optimized(),
+            source_name: &source.name,
+            source_text: &source.text,
+            messages,
+        },
+    );
 
     let profile = if options.level.is_optimized() {
         "release"
     } else {
         "debug"
     };
-    let out_dir = Path::new(TARGET_DIR).join(profile);
+    let out_dir = Path::new(OUTPUT_DIR).join(profile);
     let write_failed = |path: &Path, error: std::io::Error| {
         failure(
             Diagnostic::error("cli-write-failed").with_arg("reason", error.to_string()),
@@ -152,6 +185,9 @@ fn build(options: &BuildOptions) -> Result<(), Failure> {
     exe_name.push(EXE_SUFFIX);
     let status = Command::new(&options.clang)
         .arg("-std=c23")
+        // The generated code is not meant to be read as hand-written code,
+        // so the warnings of Clang about its style are of no use.
+        .arg("-w")
         .arg(format!("-O{}", options.level))
         .arg("-o")
         .arg(out_dir.join(exe_name))

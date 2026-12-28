@@ -8,9 +8,11 @@ publish.workspace = true
 
 [dependencies]
 belc-ast.workspace = true
+belc-diag.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 belc-parser.workspace = true
+belc-sema.workspace = true

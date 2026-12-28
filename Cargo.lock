@@ -10,7 +10,7 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "belc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "belc-codegen",
  "belc-diag",
@@ -21,36 +21,39 @@ dependencies = [
 
 [[package]]
 name = "belc-ast"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "belc-diag",
 ]
 
 [[package]]
 name = "belc-codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "belc-ast",
+ "belc-diag",
  "belc-parser",
+ "belc-sema",
 ]
 
 [[package]]
 name = "belc-diag"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fluent",
 ]
 
 [[package]]
 name = "belc-lexer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "belc-ast",
  "belc-diag",
 ]
 
 [[package]]
 name = "belc-parser"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "belc-ast",
  "belc-diag",
@@ -59,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "belc-sema"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "belc-ast",
  "belc-diag",

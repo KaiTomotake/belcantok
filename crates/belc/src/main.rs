@@ -15,7 +15,7 @@ fn main() -> ExitCode {
     let locales_dir = env::current_exe()
         .ok()
         .and_then(|path| Some(path.parent()?.join("locales")));
-    let translator = |lang| Translator::new(lang, locales_dir.as_deref());
+    let make_translator = |lang| Translator::new(lang, locales_dir.as_deref());
 
     let variable_lang = env::var(LANG_VARIABLE)
         .ok()
@@ -26,14 +26,20 @@ fn main() -> ExitCode {
         Some(Ok(lang)) => lang,
         Some(Err(value)) => {
             let diagnostic = Diagnostic::error("cli-unknown-lang").with_arg("lang", value);
-            eprint!("{}", render(&diagnostic, None, &translator(variable_lang)));
+            eprint!(
+                "{}",
+                render(&diagnostic, None, &make_translator(variable_lang))
+            );
             return ExitCode::from(cli::USAGE_ERROR);
         }
     };
 
-    let translator = translator(lang);
+    let translator = make_translator(lang);
     match cli::parse(args, &translator) {
-        Ok(options) => build::run(&options, &translator),
+        Ok(options) => {
+            let runtime_translator = make_translator(options.runtime_lang);
+            build::run(&options, &translator, &runtime_translator)
+        }
         Err(code) => code,
     }
 }

@@ -1,220 +1,266 @@
 //! Semantic analysis for the Belcantok language.
 //!
-//! Every expression is currently a constant, so [`check`] evaluates the whole
-//! program at compile time and reports integer literals that are out of
-//! range, arithmetic overflow and division by zero.
+//! [`check`] resolves the names of a program, checks its types, and reports
+//! the errors that can be found without running it. Expressions made only of
+//! literals are evaluated, so that integer literals out of range, arithmetic
+//! overflow, division by zero and conversions out of range in them are
+//! compile errors. The result is a tree in which every name is resolved and
+//! every expression has a type.
 
-use belc_ast::{BinaryOp, Expr, ExprKind, UnaryOp};
+mod function;
+
+use std::collections::HashMap;
+
+use belc_ast::{Function, IntType, Item, Program, Type, TypeAlias, TypeExpr, TypeExprKind, hir};
 use belc_diag::Diagnostic;
 
-/// The magnitude of the smallest 64-bit signed integer.
-const MIN_MAGNITUDE: u64 = i64::MIN.unsigned_abs();
+use crate::function::FunctionChecker;
 
-/// Checks `expr` and returns the errors found.
-///
-/// Parts of the expression that could not be parsed are skipped, so that the
-/// remaining parts are still checked.
-pub fn check(expr: &Expr) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-    evaluate(expr, &mut diagnostics);
-    diagnostics
+/// The name of the function a program starts with.
+const MAIN: &str = "main";
+
+/// The result of [`check`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckOutput {
+    /// The checked program, or `None` if an error was found.
+    pub program: Option<hir::Program>,
+    /// The errors found.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Evaluates `expr`, or returns `None` if it has no value because of an
-/// error, which is reported unless it is a syntax error.
-fn evaluate(expr: &Expr, diagnostics: &mut Vec<Diagnostic>) -> Option<i64> {
-    match &expr.kind {
-        ExprKind::Int(literal) => {
-            let value = literal
-                .magnitude()
-                .and_then(|magnitude| i64::try_from(magnitude).ok());
-            if value.is_none() {
-                diagnostics.push(literal_out_of_range(&literal.digits, expr));
-            }
-            value
+/// Checks `program`.
+///
+/// Parts of the program that could not be parsed are skipped, so that the
+/// remaining parts are still checked. The returned program is only complete
+/// when parsing reported no error.
+pub fn check(program: &Program) -> CheckOutput {
+    let mut checker = Checker {
+        types: HashMap::new(),
+        functions: HashMap::new(),
+        diagnostics: Vec::new(),
+    };
+    checker.resolve_aliases(program);
+    let functions = checker.collect_functions(program);
+
+    let mut complete = true;
+    let mut checked = Vec::new();
+    for (function, signature) in &functions {
+        match FunctionChecker::check(&mut checker, function, signature) {
+            Some(function) => checked.push(function),
+            None => complete = false,
         }
-        ExprKind::Unary {
-            op: UnaryOp::Neg,
-            operand,
-        } => {
-            // A literal directly preceded by a minus sign is checked together
-            // with its sign, so that the smallest integer can be written.
-            if let ExprKind::Int(literal) = &operand.kind {
-                let value = literal
-                    .magnitude()
-                    .filter(|magnitude| *magnitude <= MIN_MAGNITUDE)
-                    .map(|magnitude| 0_i64.wrapping_sub_unsigned(magnitude));
-                if value.is_none() {
-                    diagnostics.push(literal_out_of_range(&format!("-{}", literal.digits), expr));
-                }
-                return value;
-            }
-            let value = evaluate(operand, diagnostics)?.checked_neg();
-            if value.is_none() {
-                diagnostics.push(overflow(UnaryOp::Neg.symbol(), expr));
-            }
-            value
-        }
-        ExprKind::Binary { op, lhs, rhs } => {
-            let lhs = evaluate(lhs, diagnostics);
-            let rhs = evaluate(rhs, diagnostics);
-            let (lhs, rhs) = (lhs?, rhs?);
-            if matches!(op, BinaryOp::Div | BinaryOp::Rem) && rhs == 0 {
-                diagnostics.push(Diagnostic::error("sema-division-by-zero").with_span(expr.span));
-                return None;
-            }
-            let value = match op {
-                BinaryOp::Add => lhs.checked_add(rhs),
-                BinaryOp::Sub => lhs.checked_sub(rhs),
-                BinaryOp::Mul => lhs.checked_mul(rhs),
-                BinaryOp::Div => lhs.checked_div(rhs),
-                BinaryOp::Rem => lhs.checked_rem(rhs),
-            };
-            if value.is_none() {
-                diagnostics.push(overflow(op.symbol(), expr));
-            }
-            value
-        }
-        ExprKind::Paren(inner) => evaluate(inner, diagnostics),
-        ExprKind::Error => None,
+    }
+    let main = checker.check_main(program);
+
+    let program = match main {
+        Some(main) if complete && checker.diagnostics.is_empty() => Some(hir::Program {
+            functions: checked,
+            main,
+        }),
+        _ => None,
+    };
+    CheckOutput {
+        program,
+        diagnostics: checker.diagnostics,
     }
 }
 
-fn literal_out_of_range(literal: &str, expr: &Expr) -> Diagnostic {
-    Diagnostic::error("sema-literal-out-of-range")
-        .with_arg("literal", literal)
-        .with_span(expr.span)
+/// The type of an expression as far as it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ty {
+    /// The expression has a value of this type.
+    Is(Type),
+    /// The expression is a call to a function that returns no value.
+    Void,
+    /// The type is unknown because of an error that has been reported.
+    Error,
 }
 
-fn overflow(op: &str, expr: &Expr) -> Diagnostic {
-    Diagnostic::error("sema-overflow")
-        .with_arg("op", op)
-        .with_span(expr.span)
+impl Ty {
+    /// Returns the type as written in the source code, for messages.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Is(ty) => ty.name(),
+            Self::Void | Self::Error => "?",
+        }
+    }
+
+    fn as_int(self) -> Option<IntType> {
+        match self {
+            Self::Is(Type::Int(ty)) => Some(ty),
+            _ => None,
+        }
+    }
+}
+
+/// The types a function takes and returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Signature {
+    id: hir::FunctionId,
+    params: Vec<Ty>,
+    /// [`Ty::Void`] when the function returns no value.
+    return_type: Ty,
+}
+
+/// The state shared by the checks of all definitions.
+struct Checker<'a> {
+    /// The type each type alias stands for.
+    types: HashMap<&'a str, Ty>,
+    functions: HashMap<&'a str, Signature>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Checker<'a> {
+    fn report(&mut self, diagnostic: Diagnostic) {
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Finds the type each type alias stands for. Aliases can be defined in
+    /// any order.
+    fn resolve_aliases(&mut self, program: &'a Program) {
+        let mut aliases: HashMap<&str, &TypeAlias> = HashMap::new();
+        for item in &program.items {
+            let Item::TypeAlias(alias) = item else {
+                continue;
+            };
+            if aliases.contains_key(alias.name.name.as_str()) {
+                self.report(
+                    Diagnostic::error("sema-duplicate-type")
+                        .with_arg("name", &alias.name.name)
+                        .with_span(alias.name.span),
+                );
+            } else {
+                aliases.insert(&alias.name.name, alias);
+            }
+        }
+        for item in &program.items {
+            if let Item::TypeAlias(alias) = item {
+                let mut visiting = Vec::new();
+                self.resolve_alias(&alias.name.name, &aliases, &mut visiting);
+            }
+        }
+    }
+
+    /// Returns the type the alias `name` stands for, resolving the aliases
+    /// it refers to first. `visiting` holds the aliases being resolved, to
+    /// detect aliases that refer to themselves.
+    fn resolve_alias(
+        &mut self,
+        name: &'a str,
+        aliases: &HashMap<&'a str, &'a TypeAlias>,
+        visiting: &mut Vec<&'a str>,
+    ) -> Ty {
+        if let Some(ty) = self.types.get(name) {
+            return *ty;
+        }
+        let alias = aliases[name];
+        visiting.push(name);
+        let ty = match &alias.ty.kind {
+            TypeExprKind::Builtin(ty) => Ty::Is(*ty),
+            TypeExprKind::Named(target) if visiting.contains(&target.as_str()) => {
+                self.report(
+                    Diagnostic::error("sema-type-cycle")
+                        .with_arg("name", &alias.name.name)
+                        .with_span(alias.ty.span),
+                );
+                Ty::Error
+            }
+            TypeExprKind::Named(target) => match aliases.get_key_value(target.as_str()) {
+                Some((target, _)) => self.resolve_alias(target, aliases, visiting),
+                None => {
+                    self.report(undefined_type(&alias.ty, target));
+                    Ty::Error
+                }
+            },
+        };
+        visiting.pop();
+        self.types.insert(name, ty);
+        ty
+    }
+
+    /// Returns the type `ty` stands for.
+    fn resolve_type(&mut self, ty: &TypeExpr) -> Ty {
+        match &ty.kind {
+            TypeExprKind::Builtin(ty) => Ty::Is(*ty),
+            TypeExprKind::Named(name) => match self.types.get(name.as_str()) {
+                Some(ty) => *ty,
+                None => {
+                    self.report(undefined_type(ty, name));
+                    Ty::Error
+                }
+            },
+        }
+    }
+
+    /// Records the signature of every function, so that functions can be
+    /// called before their definition.
+    fn collect_functions(&mut self, program: &'a Program) -> Vec<(&'a Function, Signature)> {
+        let mut functions = Vec::new();
+        for item in &program.items {
+            let Item::Function(function) = item else {
+                continue;
+            };
+            let signature = Signature {
+                id: hir::FunctionId(functions.len()),
+                params: function
+                    .params
+                    .iter()
+                    .map(|param| self.resolve_type(&param.ty))
+                    .collect(),
+                return_type: match &function.return_type {
+                    Some(ty) => self.resolve_type(ty),
+                    None => Ty::Void,
+                },
+            };
+            if self.functions.contains_key(function.name.name.as_str()) {
+                self.report(
+                    Diagnostic::error("sema-duplicate-function")
+                        .with_arg("name", &function.name.name)
+                        .with_span(function.name.span),
+                );
+            } else {
+                self.functions
+                    .insert(&function.name.name, signature.clone());
+            }
+            functions.push((function, signature));
+        }
+        functions
+    }
+
+    /// Checks that the program has a valid `main` function and returns it.
+    fn check_main(&mut self, program: &Program) -> Option<hir::FunctionId> {
+        let main = program.items.iter().find_map(|item| match item {
+            Item::Function(function) if function.name.name == MAIN => Some(function),
+            _ => None,
+        });
+        let Some(main) = main else {
+            self.report(Diagnostic::error("sema-missing-main").with_span(program.end));
+            return None;
+        };
+        let signature = &self.functions[MAIN];
+        let id = signature.id;
+        let return_type = signature.return_type;
+        if !main.params.is_empty() {
+            self.report(Diagnostic::error("sema-main-parameters").with_span(main.name.span));
+        }
+        if let (Some(written), Ty::Is(ty)) = (&main.return_type, return_type)
+            && ty != Type::Int(IntType::I32)
+        {
+            self.report(
+                Diagnostic::error("sema-main-return-type")
+                    .with_arg("found", ty.name())
+                    .with_span(written.span),
+            );
+        }
+        Some(id)
+    }
+}
+
+fn undefined_type(ty: &TypeExpr, name: &str) -> Diagnostic {
+    Diagnostic::error("sema-undefined-type")
+        .with_arg("name", name)
+        .with_span(ty.span)
 }
 
 #[cfg(test)]
-mod tests {
-    use belc_diag::Span;
-
-    use super::*;
-
-    fn errors(source: &str) -> Vec<(&'static str, Span)> {
-        let parsed = belc_parser::parse(source);
-        assert_eq!(parsed.diagnostics, []);
-        check(&parsed.expr)
-            .into_iter()
-            .map(|diagnostic| (diagnostic.id, diagnostic.span.unwrap()))
-            .collect()
-    }
-
-    #[test]
-    fn accepts_valid_programs() {
-        assert_eq!(errors("1 + 2 * 3"), []);
-        assert_eq!(errors("-(7 % 3) / 2 - 10"), []);
-    }
-
-    #[test]
-    fn accepts_the_extreme_values() {
-        assert_eq!(errors("9223372036854775807"), []);
-        assert_eq!(errors("-9223372036854775808"), []);
-        assert_eq!(errors("- 9223372036854775808"), []);
-        assert_eq!(errors("-9223372036854775807 - 1"), []);
-    }
-
-    #[test]
-    fn rejects_literals_out_of_range() {
-        assert_eq!(
-            errors("9223372036854775808"),
-            [("sema-literal-out-of-range", Span::new(0, 19))]
-        );
-        assert_eq!(
-            errors("-9223372036854775809"),
-            [("sema-literal-out-of-range", Span::new(0, 20))]
-        );
-        assert_eq!(
-            errors("99999999999999999999999999"),
-            [("sema-literal-out-of-range", Span::new(0, 26))]
-        );
-    }
-
-    #[test]
-    fn rejects_the_smallest_integer_in_parentheses() {
-        assert_eq!(
-            errors("-(9223372036854775808)"),
-            [("sema-literal-out-of-range", Span::new(2, 21))]
-        );
-    }
-
-    #[test]
-    fn rejects_overflow() {
-        assert_eq!(
-            errors("9223372036854775807 + 1"),
-            [("sema-overflow", Span::new(0, 23))]
-        );
-        assert_eq!(
-            errors("-9223372036854775808 - 1"),
-            [("sema-overflow", Span::new(0, 24))]
-        );
-        assert_eq!(
-            errors("4294967296 * 4294967296"),
-            [("sema-overflow", Span::new(0, 23))]
-        );
-        assert_eq!(
-            errors("--9223372036854775808"),
-            [("sema-overflow", Span::new(0, 21))]
-        );
-    }
-
-    #[test]
-    fn rejects_the_smallest_integer_divided_by_minus_one() {
-        assert_eq!(
-            errors("-9223372036854775808 / -1"),
-            [("sema-overflow", Span::new(0, 25))]
-        );
-        assert_eq!(
-            errors("-9223372036854775808 % -1"),
-            [("sema-overflow", Span::new(0, 25))]
-        );
-    }
-
-    #[test]
-    fn rejects_division_by_zero() {
-        assert_eq!(
-            errors("1 / 0"),
-            [("sema-division-by-zero", Span::new(0, 5))]
-        );
-        assert_eq!(
-            errors("1 % (2 - 2)"),
-            [("sema-division-by-zero", Span::new(0, 11))]
-        );
-    }
-
-    #[test]
-    fn reports_several_errors() {
-        assert_eq!(
-            errors("1 / 0 + 9223372036854775807 * 2"),
-            [
-                ("sema-division-by-zero", Span::new(0, 5)),
-                ("sema-overflow", Span::new(8, 31)),
-            ]
-        );
-    }
-
-    #[test]
-    fn skips_parts_that_could_not_be_parsed() {
-        let parsed = belc_parser::parse("(1 / 0) + ");
-        assert_eq!(parsed.diagnostics.len(), 1);
-        assert_eq!(check(&parsed.expr).len(), 1);
-    }
-
-    #[test]
-    fn names_the_literal_and_the_operator() {
-        let parsed = belc_parser::parse("-9223372036854775809 + (1 - -9223372036854775808)");
-        let diagnostics = check(&parsed.expr);
-        assert_eq!(
-            diagnostics[0].args,
-            [("literal", "-9223372036854775809".to_owned())]
-        );
-        assert_eq!(diagnostics[1].args, [("op", "-".to_owned())]);
-    }
-}
+mod tests;

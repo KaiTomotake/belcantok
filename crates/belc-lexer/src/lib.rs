@@ -4,6 +4,7 @@
 //! a token are reported and skipped, so that later stages can still analyze
 //! the rest of the text.
 
+use belc_ast::IntType;
 use belc_diag::{Diagnostic, Span};
 
 /// The byte order mark, ignored at the very beginning of a source text.
@@ -12,8 +13,47 @@ const BYTE_ORDER_MARK: char = '\u{FEFF}';
 /// The kind of a [`Token`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
-    /// A decimal integer literal, such as `42`.
+    /// A decimal integer literal with its optional suffix, such as `42` or
+    /// `42u8`.
     Int,
+    /// A name that is not a keyword, such as `x`.
+    Ident,
+    /// `as`
+    As,
+    /// `bool`
+    Bool,
+    /// `break`
+    Break,
+    /// `continue`
+    Continue,
+    /// `elif`
+    Elif,
+    /// `else`
+    Else,
+    /// `false`
+    False,
+    /// `fn`
+    Fn,
+    /// `for`
+    For,
+    /// `if`
+    If,
+    /// `in`
+    In,
+    /// The name of a built-in integer type, such as `int` or `uint8`.
+    IntType(IntType),
+    /// `let`
+    Let,
+    /// `print`
+    Print,
+    /// `return`
+    Return,
+    /// `true`
+    True,
+    /// `type`
+    Type,
+    /// `while`
+    While,
     /// `+`
     Plus,
     /// `-`
@@ -24,10 +64,56 @@ pub enum TokenKind {
     Slash,
     /// `%`
     Percent,
+    /// `=`
+    Assign,
+    /// `+=`
+    PlusAssign,
+    /// `-=`
+    MinusAssign,
+    /// `*=`
+    StarAssign,
+    /// `/=`
+    SlashAssign,
+    /// `%=`
+    PercentAssign,
+    /// `==`
+    EqEq,
+    /// `!=`
+    NotEq,
+    /// `<`
+    Lt,
+    /// `<=`
+    LtEq,
+    /// `>`
+    Gt,
+    /// `>=`
+    GtEq,
+    /// `&&`
+    AndAnd,
+    /// `||`
+    OrOr,
+    /// `!`
+    Bang,
+    /// `->`
+    Arrow,
+    /// `..`
+    DotDot,
+    /// `..=`
+    DotDotEq,
     /// `(`
     LParen,
     /// `)`
     RParen,
+    /// `{`
+    LBrace,
+    /// `}`
+    RBrace,
+    /// `,`
+    Comma,
+    /// `:`
+    Colon,
+    /// `;`
+    Semicolon,
     /// The end of the input.
     Eof,
 }
@@ -50,6 +136,79 @@ pub struct LexOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// The punctuation tokens. A token that is a prefix of another one comes
+/// after it, so that the longest token is found first.
+const PUNCTUATION: [(&str, TokenKind); 30] = [
+    ("..=", TokenKind::DotDotEq),
+    ("..", TokenKind::DotDot),
+    ("->", TokenKind::Arrow),
+    ("+=", TokenKind::PlusAssign),
+    ("-=", TokenKind::MinusAssign),
+    ("*=", TokenKind::StarAssign),
+    ("/=", TokenKind::SlashAssign),
+    ("%=", TokenKind::PercentAssign),
+    ("==", TokenKind::EqEq),
+    ("!=", TokenKind::NotEq),
+    ("<=", TokenKind::LtEq),
+    (">=", TokenKind::GtEq),
+    ("&&", TokenKind::AndAnd),
+    ("||", TokenKind::OrOr),
+    ("+", TokenKind::Plus),
+    ("-", TokenKind::Minus),
+    ("*", TokenKind::Star),
+    ("/", TokenKind::Slash),
+    ("%", TokenKind::Percent),
+    ("=", TokenKind::Assign),
+    ("<", TokenKind::Lt),
+    (">", TokenKind::Gt),
+    ("!", TokenKind::Bang),
+    ("(", TokenKind::LParen),
+    (")", TokenKind::RParen),
+    ("{", TokenKind::LBrace),
+    ("}", TokenKind::RBrace),
+    (",", TokenKind::Comma),
+    (":", TokenKind::Colon),
+    (";", TokenKind::Semicolon),
+];
+
+/// Returns the token kind of `word` if it is a keyword.
+pub fn keyword(word: &str) -> Option<TokenKind> {
+    Some(match word {
+        "as" => TokenKind::As,
+        "bool" => TokenKind::Bool,
+        "break" => TokenKind::Break,
+        "continue" => TokenKind::Continue,
+        "elif" => TokenKind::Elif,
+        "else" => TokenKind::Else,
+        "false" => TokenKind::False,
+        "fn" => TokenKind::Fn,
+        "for" => TokenKind::For,
+        "if" => TokenKind::If,
+        "in" => TokenKind::In,
+        "int8" => TokenKind::IntType(IntType::I8),
+        "int16" => TokenKind::IntType(IntType::I16),
+        "int32" | "int" => TokenKind::IntType(IntType::I32),
+        "int64" => TokenKind::IntType(IntType::I64),
+        "uint8" => TokenKind::IntType(IntType::U8),
+        "uint16" => TokenKind::IntType(IntType::U16),
+        "uint32" | "uint" => TokenKind::IntType(IntType::U32),
+        "uint64" => TokenKind::IntType(IntType::U64),
+        "let" => TokenKind::Let,
+        "print" => TokenKind::Print,
+        "return" => TokenKind::Return,
+        "true" => TokenKind::True,
+        "type" => TokenKind::Type,
+        "while" => TokenKind::While,
+        _ => return None,
+    })
+}
+
+/// Splits the text of an integer literal token into its digits and its
+/// suffix, which is empty when the literal has none.
+pub fn split_int_literal(text: &str) -> (&str, &str) {
+    text.split_at(length_while(text, |c| c.is_ascii_digit()))
+}
+
 /// Splits `source` into tokens.
 pub fn lex(source: &str) -> LexOutput {
     let mut tokens = Vec::new();
@@ -66,34 +225,42 @@ pub fn lex(source: &str) -> LexOutput {
             position += c.len_utf8();
             continue;
         }
-        let kind = match c {
-            '0'..='9' => {
-                position += length_while(&source[position..], |c| c.is_ascii_digit());
-                let literal = &source[start..position];
-                if literal.len() > 1 && literal.starts_with('0') {
-                    diagnostics.push(
-                        Diagnostic::error("lex-leading-zero")
-                            .with_arg("literal", literal)
-                            .with_span(Span::new(start, position)),
-                    );
-                }
-                TokenKind::Int
+        let rest = &source[position..];
+        let kind = if c.is_ascii_digit() {
+            let digits = length_while(rest, |c| c.is_ascii_digit());
+            position += digits + length_while(&rest[digits..], is_ident_continue);
+            let literal = &source[start..position];
+            let (digits, suffix) = split_int_literal(literal);
+            if digits.len() > 1 && digits.starts_with('0') {
+                diagnostics.push(
+                    Diagnostic::error("lex-leading-zero")
+                        .with_arg("literal", literal)
+                        .with_span(Span::new(start, position)),
+                );
             }
-            _ => match punctuation(c) {
-                Some(kind) => {
-                    position += c.len_utf8();
-                    kind
-                }
-                None => {
-                    position += length_while(&source[position..], |c| !starts_token_or_space(c));
-                    diagnostics.push(
-                        Diagnostic::error("lex-unknown-token")
-                            .with_arg("text", &source[start..position])
-                            .with_span(Span::new(start, position)),
-                    );
-                    continue;
-                }
-            },
+            if !suffix.is_empty() && IntType::from_suffix(suffix).is_none() {
+                diagnostics.push(
+                    Diagnostic::error("lex-invalid-suffix")
+                        .with_arg("suffix", suffix)
+                        .with_span(Span::new(start + digits.len(), position)),
+                );
+            }
+            TokenKind::Int
+        } else if is_ident_start(c) {
+            position += length_while(rest, is_ident_continue);
+            keyword(&source[start..position]).unwrap_or(TokenKind::Ident)
+        } else if let Some((text, kind)) = punctuation(rest) {
+            position += text.len();
+            kind
+        } else {
+            position += c.len_utf8();
+            position += unknown_run_length(&source[position..]);
+            diagnostics.push(
+                Diagnostic::error("lex-unknown-token")
+                    .with_arg("text", &source[start..position])
+                    .with_span(Span::new(start, position)),
+            );
+            continue;
         };
         tokens.push(Token {
             kind,
@@ -116,23 +283,33 @@ pub fn lex(source: &str) -> LexOutput {
     }
 }
 
-/// Returns the token kind of a punctuation character.
-fn punctuation(c: char) -> Option<TokenKind> {
-    match c {
-        '+' => Some(TokenKind::Plus),
-        '-' => Some(TokenKind::Minus),
-        '*' => Some(TokenKind::Star),
-        '/' => Some(TokenKind::Slash),
-        '%' => Some(TokenKind::Percent),
-        '(' => Some(TokenKind::LParen),
-        ')' => Some(TokenKind::RParen),
-        _ => None,
-    }
+/// Returns the punctuation token `text` starts with.
+fn punctuation(text: &str) -> Option<(&'static str, TokenKind)> {
+    PUNCTUATION
+        .into_iter()
+        .find(|(punctuation, _)| text.starts_with(punctuation))
 }
 
-/// Returns whether `c` is white space or can start a token.
-fn starts_token_or_space(c: char) -> bool {
-    is_pattern_white_space(c) || c.is_ascii_digit() || punctuation(c).is_some()
+/// Returns whether `c` can start a name.
+fn is_ident_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+/// Returns whether `c` can continue a name.
+fn is_ident_continue(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Returns the length in bytes of the longest prefix of `text` in which no
+/// white space and no token starts.
+fn unknown_run_length(text: &str) -> usize {
+    text.char_indices()
+        .find(|&(index, c)| {
+            is_pattern_white_space(c)
+                || is_ident_continue(c)
+                || punctuation(&text[index..]).is_some()
+        })
+        .map_or(text.len(), |(index, _)| index)
 }
 
 /// Returns the length in bytes of the longest prefix of `text` whose
@@ -167,12 +344,112 @@ mod tests {
     }
 
     #[test]
-    fn lexes_every_kind_of_token() {
+    fn lexes_operators_and_punctuation() {
         use TokenKind::*;
         assert_eq!(
-            kinds("12+-*/%()"),
-            [Int, Plus, Minus, Star, Slash, Percent, LParen, RParen, Eof]
+            kinds("12+-*/%(){},:;"),
+            [
+                Int, Plus, Minus, Star, Slash, Percent, LParen, RParen, LBrace, RBrace, Comma,
+                Colon, Semicolon, Eof
+            ]
         );
+        assert_eq!(
+            kinds("= == != < <= > >= && || ! -> .. ..="),
+            [
+                Assign, EqEq, NotEq, Lt, LtEq, Gt, GtEq, AndAnd, OrOr, Bang, Arrow, DotDot,
+                DotDotEq, Eof
+            ]
+        );
+        assert_eq!(
+            kinds("+= -= *= /= %="),
+            [
+                PlusAssign,
+                MinusAssign,
+                StarAssign,
+                SlashAssign,
+                PercentAssign,
+                Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn prefers_the_longest_token() {
+        use TokenKind::*;
+        assert_eq!(kinds("0..=9"), [Int, DotDotEq, Int, Eof]);
+        assert_eq!(kinds("0..9"), [Int, DotDot, Int, Eof]);
+        assert_eq!(kinds("a<=-1"), [Ident, LtEq, Minus, Int, Eof]);
+        assert_eq!(kinds("a- >b"), [Ident, Minus, Gt, Ident, Eof]);
+    }
+
+    #[test]
+    fn lexes_keywords_and_names() {
+        use TokenKind::*;
+        assert_eq!(
+            kinds(
+                "as break continue elif else false fn for if in let print return true type while"
+            ),
+            [
+                As, Break, Continue, Elif, Else, False, Fn, For, If, In, Let, Print, Return, True,
+                Type, While, Eof
+            ]
+        );
+        assert_eq!(
+            kinds("x _tmp1 iffy If letter"),
+            [Ident, Ident, Ident, Ident, Ident, Eof]
+        );
+    }
+
+    #[test]
+    fn lexes_the_names_of_built_in_types() {
+        use TokenKind::IntType as T;
+        assert_eq!(
+            kinds("int8 int16 int32 int64 uint8 uint16 uint32 uint64 int uint bool"),
+            [
+                T(IntType::I8),
+                T(IntType::I16),
+                T(IntType::I32),
+                T(IntType::I64),
+                T(IntType::U8),
+                T(IntType::U16),
+                T(IntType::U32),
+                T(IntType::U64),
+                T(IntType::I32),
+                T(IntType::U32),
+                TokenKind::Bool,
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_literal_suffixes_as_part_of_the_literal() {
+        let output = lex("255u8 + 1i64");
+        assert_eq!(output.diagnostics, []);
+        assert_eq!(output.tokens[0].kind, TokenKind::Int);
+        assert_eq!(output.tokens[0].span, Span::new(0, 5));
+        assert_eq!(output.tokens[2].span, Span::new(8, 12));
+        assert_eq!(split_int_literal("255u8"), ("255", "u8"));
+        assert_eq!(split_int_literal("7"), ("7", ""));
+    }
+
+    #[test]
+    fn rejects_unknown_literal_suffixes() {
+        for (source, suffix) in [
+            ("1int8", "int8"),
+            ("1u", "u"),
+            ("2x", "x"),
+            ("3_000", "_000"),
+        ] {
+            let output = lex(source);
+            assert_eq!(
+                output.diagnostics,
+                [Diagnostic::error("lex-invalid-suffix")
+                    .with_arg("suffix", suffix)
+                    .with_span(Span::new(1, source.len()))]
+            );
+            assert_eq!(output.tokens[0].kind, TokenKind::Int);
+        }
     }
 
     #[test]
@@ -217,12 +494,45 @@ mod tests {
 
     #[test]
     fn reports_a_run_of_unknown_characters_once() {
-        let output = lex("1 + abc$ 2");
+        let output = lex("1 + $#@ 2");
         assert_eq!(
             output.diagnostics,
             [Diagnostic::error("lex-unknown-token")
-                .with_arg("text", "abc$")
-                .with_span(Span::new(4, 8))]
+                .with_arg("text", "$#@")
+                .with_span(Span::new(4, 7))]
+        );
+        assert_eq!(output.tokens.len(), 4);
+    }
+
+    #[test]
+    fn ends_a_run_of_unknown_characters_where_a_token_starts() {
+        let output = lex("$&&x");
+        assert_eq!(
+            output.diagnostics,
+            [Diagnostic::error("lex-unknown-token")
+                .with_arg("text", "$")
+                .with_span(Span::new(0, 1))]
+        );
+        assert_eq!(output.tokens[0].kind, TokenKind::AndAnd);
+    }
+
+    #[test]
+    fn rejects_half_of_a_two_character_operator() {
+        for source in ["a & b", "a | b", "1.5"] {
+            let output = lex(source);
+            assert_eq!(output.diagnostics.len(), 1, "{source}");
+            assert_eq!(output.diagnostics[0].id, "lex-unknown-token");
+        }
+    }
+
+    #[test]
+    fn rejects_characters_outside_ascii_in_names() {
+        let output = lex("let 変数 = 1;");
+        assert_eq!(
+            output.diagnostics,
+            [Diagnostic::error("lex-unknown-token")
+                .with_arg("text", "変数")
+                .with_span(Span::new(4, 10))]
         );
     }
 
@@ -241,6 +551,7 @@ mod tests {
     #[test]
     fn rejects_leading_zeros() {
         assert_eq!(kinds("0"), [TokenKind::Int, TokenKind::Eof]);
+        assert_eq!(kinds("0u8"), [TokenKind::Int, TokenKind::Eof]);
         let output = lex("007");
         assert_eq!(
             output.diagnostics,
