@@ -44,7 +44,8 @@ should add a test that fails without the fix.
 
 ## Checks
 
-The following commands are run on every pull request and must pass:
+The following commands are run on pull requests that change the code, the
+Cargo files or the workflows, and must pass:
 
 ```
 cargo test --locked --workspace
