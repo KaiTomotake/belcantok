@@ -78,5 +78,5 @@ This prints `6`. The generated C source is kept next to the executable as
 
 ## License
 
-Belcantok is licensed under either of the [MIT License](LICENSE-MIT) or the
-[Apache License, Version 2.0](LICENSE-APACHE), at your option.
+Belcantok is licensed under either of the [MIT License](LICENSES/LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSES/LICENSE-APACHE), at your option.

@@ -65,4 +65,4 @@ belc build main.belc
 
 ## ライセンス
 
-Belcantokは、[MITライセンス](LICENSE-MIT) と[Apacheライセンス バージョン2.0](LICENSE-APACHE) のどちらかを選んで利用できます。
+Belcantokは、[MITライセンス](LICENSES/LICENSE-MIT) と[Apacheライセンス バージョン2.0](LICENSES/LICENSE-APACHE) のどちらかを選んで利用できます。
