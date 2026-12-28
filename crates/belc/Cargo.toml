@@ -1,0 +1,17 @@
+[package]
+name = "belc"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+belc-codegen.workspace = true
+belc-diag.workspace = true
+belc-parser.workspace = true
+belc-sema.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

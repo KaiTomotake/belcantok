@@ -18,3 +18,20 @@ complexity = "warn"
 perf = "warn"
 style = "warn"
 undocumented_unsafe_blocks = "warn"
+
+[workspace.dependencies]
+belc-ast = { path = "crates/belc-ast" }
+belc-codegen = { path = "crates/belc-codegen" }
+belc-diag = { path = "crates/belc-diag" }
+belc-lexer = { path = "crates/belc-lexer" }
+belc-parser = { path = "crates/belc-parser" }
+belc-sema = { path = "crates/belc-sema" }
+clap = { version = "4.6.10", default-features = false, features = [
+  "std",
+  "help",
+  "usage",
+  "error-context",
+  "string",
+  "unicode",
+] }
+fluent = "0.17.0"

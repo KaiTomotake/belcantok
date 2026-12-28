@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+belc-ast.workspace = true
+belc-diag.workspace = true
+belc-lexer.workspace = true
 
 [lints]
 workspace = true
