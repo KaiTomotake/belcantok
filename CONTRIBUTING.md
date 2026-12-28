@@ -44,14 +44,14 @@ should add a test that fails without the fix.
 
 ## Checks
 
-The following commands are run on pull requests that change the code, the
-Cargo files or the workflows, and must pass:
+The following commands are run on pull requests and must pass. Each one is
+run only when the pull request changes one of the files listed for it:
 
-```
-cargo test --locked --workspace
-cargo clippy --all-targets --workspace --locked -- --deny warnings
-cargo +nightly-2026-11-17 fmt --check
-```
+| Command | Run when the pull request changes |
+|---|---|
+| `cargo test --locked --workspace` | `crates/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `.github/workflows/**` |
+| `cargo clippy --all-targets --workspace --locked -- --deny warnings` | `crates/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `.github/workflows/**` |
+| `cargo +nightly-2026-11-17 fmt --check` | `crates/**`, `Cargo.toml`, `rustfmt.toml` or `.github/workflows/**` |
 
 Formatting uses the nightly toolchain named above because `rustfmt.toml` uses
 options that are not available on stable.

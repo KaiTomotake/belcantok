@@ -33,12 +33,12 @@ cargo test --workspace
 
 ## チェック
 
-次のコマンドは、コード、Cargoのファイル、ワークフローのいずれかを変更するプルリクエストで実行され、すべて成功する必要があります。
+次のコマンドがプルリクエストで実行され、すべて成功する必要があります。それぞれのコマンドは、プルリクエストが対応する欄のファイルのいずれかを変更する場合にのみ実行されます。
 
-```
-cargo test --locked --workspace
-cargo clippy --all-targets --workspace --locked -- --deny warnings
-cargo +nightly-2026-11-17 fmt --check
-```
+| コマンド | 実行される条件（プルリクエストが変更するファイル） |
+|---|---|
+| `cargo test --locked --workspace` | `crates/**`、`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.github/workflows/**` |
+| `cargo clippy --all-targets --workspace --locked -- --deny warnings` | `crates/**`、`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.github/workflows/**` |
+| `cargo +nightly-2026-11-17 fmt --check` | `crates/**`、`Cargo.toml`、`rustfmt.toml`、`.github/workflows/**` |
 
 整形に上記のnightlyツールチェーンを使うのは、`rustfmt.toml` がstableでは使えないオプションを使っているためです。
