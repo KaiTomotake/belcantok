@@ -1,5 +1,7 @@
 # Belcantok
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18911/badge)](https://www.bestpractices.dev/projects/18911)
+
 [日本語](README.ja.md)
 
 Belcantok is a small, statically typed programming language. Its compiler,

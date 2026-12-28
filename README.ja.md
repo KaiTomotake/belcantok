@@ -1,5 +1,7 @@
 # Belcantok
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18911/badge)](https://www.bestpractices.dev/projects/18911)
+
 [English](README.md)
 
 Belcantokは、静的に型付けされた小さなプログラミング言語です。コンパイラの`belc` は、BelcantokのソースファイルをC23に変換し、Clangを使ってそのCから実行ファイルを作ります。
